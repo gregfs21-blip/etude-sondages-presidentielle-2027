@@ -10,7 +10,8 @@ const HEIGHT = 190;
 const MARGIN = { top: 16, right: 14, bottom: 26, left: 30 };
 
 function toTime(iso) {
-  return Date.UTC(...iso.split('-').map(Number));
+  const [y, m, d] = iso.split('-').map(Number);
+  return Date.UTC(y, m - 1, d); // mois 0-indexé (corrigé le 30 nov. 2026)
 }
 
 function niceMax(value) {
@@ -120,29 +121,39 @@ export function renderBlocChart(bloc, rawObs, smoothed, projection, qDiagnostic)
 }
 
 // -----------------------------------------------------------------------
-// Graphe de synthèse : toutes les courbes lissées superposées sur un seul
-// graphique, pour comparer les blocs entre eux d'un coup d'œil. Volontai-
-// rement dépouillé par rapport aux petits multiples ci-dessous : pas de
-// bandes d'incertitude (6 bandes translucides superposées deviendraient
-// illisibles), pas de points bruts — juste les courbes lissées RTS
-// (traits pleins) + leur projection jusqu'à aujourd'hui (pointillés), avec
-// une étiquette directe au bout de chaque ligne plutôt qu'une légende à
-// part (plus rapide à lire que d'aller-retourner entre couleurs et clé).
-// Le détail (bandes, sondages bruts, diagnostic Q) reste dans les petits
-// multiples juste en dessous : ce graphe est un résumé, pas un remplacement.
+// Graphe de synthèse (refonte du 30 nov. 2026) : toutes les courbes lissées
+// superposées, sans bandes ni points bruts (illisible à 7 courbes). Deux
+// versions dans la page : une large (étiquettes « pastille » en bout de
+// ligne, avec anti-collision verticale) et une compacte pour mobile, sans
+// étiquettes (une légende HTML les remplace). Le CSS masque l'une ou
+// l'autre selon la largeur d'écran.
 
-const SYN_WIDTH = 940;
-const SYN_HEIGHT = 380;
-// right assez large pour "Gauche mod. / écolo · 10,7 %" (le plus long label
-// bloc+valeur) sans être coupé par le bord du viewBox, à 11px monospace.
-const SYN_MARGIN = { top: 20, right: 252, bottom: 32, left: 36 };
-const SYN_MIN_LABEL_GAP = 15; // px, évite que deux étiquettes proches se chevauchent
+const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
-/**
- * @param {{bloc:object, smoothed:object[], projection:object}[]} seriesList - un élément par bloc, dans l'ordre d'affichage voulu
- * @param {string} asOf - date ISO de génération (bout droit du graphe)
- */
-export function renderSynthesisChart(seriesList, asOf) {
+const SYN_DESKTOP = { width: 820, height: 400, left: 46, right: 600, top: 18, bottom: 366, yLabelX: 38, yLabelDy: 4, tickLen: 5, tickTextY: 390, monthStep: 1, labels: true };
+const SYN_MOBILE = { width: 400, height: 280, left: 44, right: 386, top: 14, bottom: 252, yLabelX: 36, yLabelDy: 4, tickLen: 5, tickTextY: 270, monthStep: 2, labels: false };
+const SYN_LABEL_GAP = 24;     // px entre deux pastilles
+const SYN_PILL_X = 618;
+const SYN_DOT_R = 4.5;
+
+function monthStarts(minT, maxT) {
+  const d0 = new Date(minT);
+  let y = d0.getUTCFullYear();
+  let m = d0.getUTCMonth() + 1;
+  if (m > 11) { m = 0; y += 1; }
+  // premier 1er du mois strictement après minT
+  const out = [];
+  for (;;) {
+    const t = Date.UTC(y, m, 1);
+    if (t > maxT) break;
+    if (t > minT) out.push({ t, m });
+    m += 1;
+    if (m > 11) { m = 0; y += 1; }
+  }
+  return out;
+}
+
+function renderSynthesisSvg(seriesList, asOf, cfg) {
   const allDates = seriesList.flatMap((s) => s.smoothed.map((p) => p.date));
   const minT = Math.min(...allDates.map(toTime));
   const maxT = toTime(asOf);
@@ -151,61 +162,79 @@ export function renderSynthesisChart(seriesList, asOf) {
   const upperMax = Math.max(
     ...seriesList.flatMap((s) => [...s.smoothed.map((p) => p.mean), s.projection.mean])
   );
-  const yMax = niceMax(upperMax + 2);
+  const yMax = Math.ceil(upperMax / 10) * 10;
 
-  const x = (iso) => SYN_MARGIN.left + ((toTime(iso) - minT) / span) * (SYN_WIDTH - SYN_MARGIN.left - SYN_MARGIN.right);
-  const y = (v) => SYN_HEIGHT - SYN_MARGIN.bottom - (Math.max(v, 0) / yMax) * (SYN_HEIGHT - SYN_MARGIN.top - SYN_MARGIN.bottom);
+  const x = (iso) => cfg.left + ((toTime(iso) - minT) / span) * (cfg.right - cfg.left);
+  const xt = (t) => cfg.left + ((t - minT) / span) * (cfg.right - cfg.left);
+  const y = (v) => cfg.bottom - (Math.max(v, 0) / yMax) * (cfg.bottom - cfg.top);
 
   const yTicks = yMax <= 20 ? [0, 5, 10, 15, 20] : yMax <= 40 ? [0, 10, 20, 30, 40] : [0, 20, 40, 60, 80];
   const gridSvg = yTicks.filter((t) => t <= yMax + 0.01).map((t) => `
-    <line x1="${SYN_MARGIN.left}" x2="${SYN_WIDTH - SYN_MARGIN.right}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid-line" />
-    <text x="${SYN_MARGIN.left - 8}" y="${(y(t) + 4).toFixed(1)}" class="axis-label-lg" text-anchor="end">${t}</text>
+    <line x1="${cfg.left}" x2="${cfg.right}" y1="${y(t).toFixed(1)}" y2="${y(t).toFixed(1)}" class="grid-line" />
+    <text x="${cfg.yLabelX}" y="${(y(t) + cfg.yLabelDy).toFixed(1)}" class="axis-label-lg" text-anchor="end">${t} %</text>
   `).join('');
 
-  const seriesEntries = seriesList.map((s) => {
-    const linePtsReal = s.smoothed.map((p) => `${x(p.date).toFixed(1)},${y(p.mean).toFixed(1)}`).join(' ');
+  const months = monthStarts(minT, maxT).filter((_, i) => i % cfg.monthStep === 0);
+  const ticksSvg = months.map(({ t, m }) => `
+    <line x1="${xt(t).toFixed(1)}" x2="${xt(t).toFixed(1)}" y1="${cfg.bottom}" y2="${cfg.bottom + cfg.tickLen}" class="grid-line" />
+    <text x="${xt(t).toFixed(1)}" y="${cfg.tickTextY}" class="axis-label-lg" text-anchor="middle">${MOIS_COURTS[m]}</text>
+  `).join('');
+
+  const entries = seriesList.map((s) => {
+    const pts = s.smoothed.map((p) => `${x(p.date).toFixed(1)},${y(p.mean).toFixed(1)}`).join(' ');
     const last = s.smoothed[s.smoothed.length - 1];
     const lineMarkup = `
     <g class="synth-series" style="--light:${s.bloc.color_hex};--dark:${s.bloc.color_hex_dark}">
-      <polyline points="${linePtsReal}" class="synth-line" />
+      <polyline points="${pts}" class="synth-line" />
       <line x1="${x(last.date).toFixed(1)}" y1="${y(last.mean).toFixed(1)}" x2="${x(s.projection.date).toFixed(1)}" y2="${y(s.projection.mean).toFixed(1)}" class="synth-line synth-line-proj" />
-      <circle cx="${x(s.projection.date).toFixed(1)}" cy="${y(s.projection.mean).toFixed(1)}" r="3.4" class="synth-dot" />
+      <circle cx="${x(s.projection.date).toFixed(1)}" cy="${y(s.projection.mean).toFixed(1)}" r="${SYN_DOT_R}" class="synth-dot" />
     </g>`;
     return { bloc: s.bloc, value: s.projection.mean, dotY: y(s.projection.mean), lineMarkup };
   });
 
-  // Étiquettes directes en bout de ligne, avec anti-collision verticale
-  // simple (tri par valeur, écart minimal imposé de haut en bas).
-  const labelsSorted = [...seriesEntries].sort((a, b) => a.dotY - b.dotY);
-  labelsSorted.forEach((entry, i) => {
-    entry.labelY = i === 0 ? entry.dotY : Math.max(entry.dotY, labelsSorted[i - 1].labelY + SYN_MIN_LABEL_GAP);
-  });
-  const maxAllowedY = SYN_HEIGHT - SYN_MARGIN.bottom;
-  const overflow = labelsSorted.length ? labelsSorted[labelsSorted.length - 1].labelY - maxAllowedY : 0;
-  if (overflow > 0) labelsSorted.forEach((entry) => { entry.labelY -= overflow; });
-
-  const labelsSvg = labelsSorted.map((entry) => {
-    const needsLeader = Math.abs(entry.labelY - entry.dotY) > 2.5;
-    const leader = needsLeader
-      ? `<line x1="${(SYN_WIDTH - SYN_MARGIN.right + 4).toFixed(1)}" x2="${(SYN_WIDTH - SYN_MARGIN.right + 12).toFixed(1)}" y1="${entry.dotY.toFixed(1)}" y2="${entry.labelY.toFixed(1)}" class="synth-leader" />`
-      : '';
-    return `
-    <g class="synth-series" style="--light:${entry.bloc.color_hex};--dark:${entry.bloc.color_hex_dark}">
+  let labelsSvg = '';
+  if (cfg.labels) {
+    const sorted = [...entries].sort((a, b) => a.dotY - b.dotY);
+    sorted.forEach((e, i) => {
+      e.labelY = i === 0 ? e.dotY : Math.max(e.dotY, sorted[i - 1].labelY + SYN_LABEL_GAP);
+    });
+    const maxY = cfg.height - 12;
+    const overflow = sorted.length ? sorted[sorted.length - 1].labelY - maxY : 0;
+    if (overflow > 0) sorted.forEach((e) => { e.labelY -= overflow; });
+    labelsSvg = sorted.map((e) => {
+      const txt = `${fmtPct(e.value)} %`;
+      const w = 13 + 8 * txt.length;
+      const leader = Math.abs(e.labelY - e.dotY) > 2.5
+        ? `<line x1="${(cfg.right + 6).toFixed(1)}" x2="${(SYN_PILL_X - 2).toFixed(1)}" y1="${e.dotY.toFixed(1)}" y2="${e.labelY.toFixed(1)}" class="synth-leader" />`
+        : '';
+      return `
+    <g class="synth-series" style="--light:${e.bloc.color_hex};--dark:${e.bloc.color_hex_dark}">
       ${leader}
-      <text x="${(SYN_WIDTH - SYN_MARGIN.right + 16).toFixed(1)}" y="${(entry.labelY + 3.6).toFixed(1)}" class="synth-label">${entry.bloc.label} · ${fmtPct(entry.value)} %</text>
+      <rect x="${SYN_PILL_X}" y="${(e.labelY - 10).toFixed(1)}" width="${w}" height="20" rx="5" class="synth-pill" />
+      <text x="${SYN_PILL_X + w / 2}" y="${(e.labelY + 4.5).toFixed(1)}" class="synth-pill-text" text-anchor="middle">${txt}</text>
+      <text x="${SYN_PILL_X + w + 8}" y="${(e.labelY + 4.5).toFixed(1)}" class="synth-name">${e.bloc.label}</text>
     </g>`;
-  }).join('');
-
-  const linesSvg = seriesEntries.map((e) => e.lineMarkup).join('');
+    }).join('');
+  }
 
   return `
-  <div class="synthesis-card">
-    <svg viewBox="0 0 ${SYN_WIDTH} ${SYN_HEIGHT}" role="img" aria-label="Vue de synthèse : toutes les courbes lissées par bloc, au ${fmtDateShort(asOf)}">
+    <svg viewBox="0 0 ${cfg.width} ${cfg.height}" role="img" aria-label="Évolution des intentions de vote lissées par bloc, jusqu'au ${fmtDateShort(asOf)}">
       ${gridSvg}
-      ${linesSvg}
+      ${ticksSvg}
+      ${entries.map((e) => e.lineMarkup).join('')}
       ${labelsSvg}
-      <text x="${SYN_MARGIN.left}" y="${SYN_HEIGHT - 8}" class="axis-label-lg" text-anchor="start">${fmtDateShort(allDates.sort()[0])}</text>
-      <text x="${(SYN_WIDTH - SYN_MARGIN.right).toFixed(1)}" y="${SYN_HEIGHT - 8}" class="axis-label-lg" text-anchor="end">${fmtDateShort(asOf)} (proj.)</text>
-    </svg>
-  </div>`;
+    </svg>`;
+}
+
+/**
+ * @param {{bloc:object, smoothed:object[], projection:object}[]} seriesList - un élément par bloc, dans l'ordre d'affichage voulu
+ * @param {string} asOf - date ISO de génération (bout droit du graphe)
+ * @returns {string} deux SVG : version large (.only-desktop) et compacte (.only-mobile)
+ */
+export function renderSynthesisChart(seriesList, asOf) {
+  return `
+    <div class="chart-scroll only-desktop">${renderSynthesisSvg(seriesList, asOf, SYN_DESKTOP)}
+    </div>
+    <div class="chart-scroll only-mobile">${renderSynthesisSvg(seriesList, asOf, SYN_MOBILE)}
+    </div>`;
 }

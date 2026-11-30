@@ -111,16 +111,16 @@ function buildJournal(allObservations) {
       });
     }
     const entry = byPoll.get(o.poll_id);
-    const val = o.point_pct === null || o.point_pct === undefined
-      ? `${fmtPct1(o.low_pct)}–${fmtPct1(o.high_pct)} %`
-      : `${fmtPct1(o.point_pct_avg)} %`;
-    entry.perBloc[o.bloc_id] = `${o.candidate_labels} ${o.low_pct === o.high_pct ? fmtPct1(o.low_pct) + ' %' : val}`;
+    // Noms des candidats sans l'étiquette d'hypothèse : « Le Pen (H1) » -> « Le Pen ».
+    const names = [...new Set(String(o.candidate_labels).split(' / ').map((l) => l.replace(/\s*\([^)]*\)\s*$/, '').trim()))]
+      .sort((a, b) => a.localeCompare(b, 'fr'));
+    entry.perBloc[o.bloc_id] = { low: Number(o.low_pct), high: Number(o.high_pct), names };
   }
   return [...byPoll.values()].sort((a, b) => (a.publishedDate < b.publishedDate ? 1 : -1));
 }
 
 async function main() {
-  const asOf = todayIso();
+  const asOf = process.env.AS_OF || todayIso(); // AS_OF=AAAA-MM-JJ : régénérer à une date donnée (tests)
   const blocs = await getBlocs();
   const allObservations = await getAllObservations();
 
@@ -179,7 +179,56 @@ async function main() {
   });
 }
 
+function fmtDateShort(iso) {
+  const [, m, d] = iso.split('-').map(Number);
+  const mois = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  return `${d} ${mois[m - 1]}`;
+}
+
+function escAttr(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+}
+
+// Valeur lissée d'un bloc à une date donnée (interpolation linéaire entre
+// deux points RTS ; avant le premier point : null).
+function smoothedAt(series, iso) {
+  const pts = series.smoothed;
+  if (!pts.length || iso < pts[0].date) return null;
+  let prev = pts[0];
+  for (const p of pts) {
+    if (p.date > iso) {
+      const span = daysBetween(prev.date, p.date);
+      if (span <= 0) return prev.mean;
+      const w = daysBetween(prev.date, iso) / span;
+      return prev.mean + w * (p.mean - prev.mean);
+    }
+    prev = p;
+  }
+  return series.projection.mean;
+}
+
+function deltaCell(d) {
+  if (d === null || Number.isNaN(d)) return '<td class="num delta flat">—</td>';
+  const cls = Math.abs(d) < 0.5 ? 'flat' : d > 0 ? 'up' : 'down';
+  const arrow = cls === 'flat' ? '→' : cls === 'up' ? '↑' : '↓';
+  return `<td class="num delta ${cls}">${arrow} ${fmtPct1(Math.abs(d))}</td>`;
+}
+
+// Cellule du journal : valeur (ou fourchette) + noms des candidats testés.
+function journalCell(cell) {
+  if (!cell) return '<td class="fig">—</td>';
+  const value = cell.low === cell.high ? `${fmtPct1(cell.low)} %` : `${fmtPct1(cell.low)}–${fmtPct1(cell.high)} %`;
+  const names = cell.names;
+  const who = names.length <= 2
+    ? names.join(' / ')
+    : `<span title="${escAttr(names.join(', '))}">${names.length} candidats</span>`;
+  return `<td class="fig"><b>${value}</b><span class="fig-inline">${who}</span></td>`;
+}
+
+const JOURNAL_VISIBLE_ROWS = 8;
+
 function renderPage({ asOf, series, journal, sourceUrls, minN, maxN }) {
+  const nRange = minN === maxN ? `${minN}` : `${minN} à ${maxN}`;
   const synthesisHtml = renderSynthesisChart(series, asOf);
   const chartsHtml = series.map((s) => renderBlocChart(
     s.bloc,
@@ -189,41 +238,98 @@ function renderPage({ asOf, series, journal, sourceUrls, minN, maxN }) {
     s.qDiagnostic
   )).join('\n');
 
-  const estimateRows = series.map((s) => {
+  // Classement : blocs triés par estimation du jour.
+  const ranked = series.map((s) => {
     const band = 1.96 * Math.sqrt(s.projection.variance);
-    const deltaFirst = s.projection.mean - s.firstRawValue;
-    const arrow = Math.abs(deltaFirst) < 0.5 ? '→' : deltaFirst > 0 ? '↑' : '↓';
-    const deltaClass = Math.abs(deltaFirst) < 0.5 ? 'flat' : deltaFirst > 0 ? 'up' : 'down';
-    return `
-      <tr>
-        <td><strong>${s.bloc.label}</strong><span class="fig-inline">${s.bloc.description}</span></td>
-        <td class="num">${fmtPct1(s.firstRawValue)} % <span class="fig-inline">(${fmtDateFr(s.firstRawDate)})</span></td>
-        <td class="num">${fmtPct1(s.projection.mean)} % <span class="fig-inline">± ${fmtPct1(band)}</span></td>
-        <td class="num delta ${deltaClass}">${arrow} ${fmtPct1(Math.abs(deltaFirst))} pt</td>
-        <td class="num fig">${s.raw.length}</td>
-      </tr>`;
-  }).join('');
+    const ago = new Date(Date.parse(asOf) - 30 * 86400000).toISOString().slice(0, 10);
+    const v30 = smoothedAt(s, ago);
+    return {
+      s,
+      mean: s.projection.mean,
+      band,
+      lo: Math.max(0, s.projection.mean - band),
+      hi: s.projection.mean + band,
+      d30: v30 === null ? null : s.projection.mean - v30,
+      dFirst: s.projection.mean - s.firstRawValue,
+    };
+  }).sort((a, b) => b.mean - a.mean);
 
-  // La somme des blocs ne fait PAS 100 % — voir Lecture critique #5. On
-  // l'affiche explicitement pour que ça ne passe pas pour un oubli ou une
-  // erreur de calcul : c'est une conséquence directe de la façon dont le
-  // modèle fonctionne (blocs indépendants, sondages non exhaustifs,
-  // hypothèses moyennées, pas de catégorie "indécis").
+  const scaleMax = Math.ceil(Math.max(...ranked.map((r) => r.hi)) / 10) * 10;
+  const pct = (v) => ((v / scaleMax) * 100).toFixed(2);
+  const styleOf = (b) => `--light:${b.color_hex};--dark:${b.color_hex_dark}`;
+
+  const rankHtml = ranked.map((r) => `
+        <li class="bloc-c" style="${styleOf(r.s.bloc)}">
+          <span class="who">${r.s.bloc.label}</span>
+          <span class="track" role="img" aria-label="${r.s.bloc.label} : ${fmtPct1(r.mean)} %, intervalle ${fmtPct1(r.lo)} à ${fmtPct1(r.hi)} %">
+            <span class="fill" style="width:${pct(r.mean)}%"></span>
+            <span class="ci" style="left:${pct(r.lo)}%;width:calc(${pct(r.hi)}% - ${pct(r.lo)}%)"></span>
+          </span>
+          <span class="val">${fmtPct1(r.mean)} %<small>± ${fmtPct1(r.band)}</small></span>
+        </li>`).join('');
+
+  const estimateRows = ranked.map((r) => `
+      <tr class="bloc-c" style="${styleOf(r.s.bloc)}">
+        <td title="${escAttr(r.s.bloc.description)}"><strong><span class="swatch"></span>${r.s.bloc.label}</strong></td>
+        <td class="num"><strong>${fmtPct1(r.mean)} %</strong><span class="fig-inline">± ${fmtPct1(r.band)}</span></td>
+        ${deltaCell(r.d30)}
+        <td class="num">${fmtPct1(r.s.firstRawValue)} %<span class="fig-inline">${fmtDateShort(r.s.firstRawDate)}</span></td>
+        ${deltaCell(r.dFirst)}
+        <td class="num fig">${r.s.raw.length}</td>
+      </tr>`).join('');
+
+  // La somme des blocs ne fait PAS 100 % — voir le point 5 de la méthodologie.
   const sumProjections = series.reduce((acc, s) => acc + s.projection.mean, 0);
 
-  const journalRows = journal.map((j) => {
-    const cells = series.map((s) => s.bloc.id)
-      .map((bid) => `<td class="fig">${j.perBloc[bid] ?? '—'}</td>`)
-      .join('');
+  // --- « À retenir » : phrases générées à partir des chiffres ------------
+  const rawPolls = journal.filter((j) => j.pollType === 'raw');
+  const latest = rawPolls[0];
+  const [first, second, third] = ranked;
+  const takeaways = [];
+  if (first && second) {
+    const far = first.lo > second.hi;
+    takeaways.push(`<b>${first.s.bloc.label} en tête</b> à ${fmtPct1(first.mean)} % (± ${fmtPct1(first.band)}), ${far ? 'loin devant' : 'devant'} ${second.s.bloc.label} (${fmtPct1(second.mean)} %).`);
+  }
+  if (second && third) {
+    takeaways.push(second.lo > third.hi
+      ? `<b>${second.s.bloc.label} nettement 2e</b>, devant ${third.s.bloc.label} (${fmtPct1(third.mean)} %) : les intervalles ne se recouvrent pas.`
+      : `<b>${second.s.bloc.label} 2e</b>, mais pas départagé de ${third.s.bloc.label} (${fmtPct1(third.mean)} %) : les intervalles se recouvrent.`);
+  }
+  const movers = ranked.filter((r) => r.d30 !== null).sort((a, b) => Math.abs(b.d30) - Math.abs(a.d30)).slice(0, 2);
+  if (movers.length) {
+    const sign = (d) => (d >= 0 ? '+' : '−') + fmtPct1(Math.abs(d));
+    takeaways.push(`<b>Sur 30 jours</b>, plus forts mouvements : ${movers.map((m) => `${m.s.bloc.label} ${sign(m.d30)} pt`).join(', ')}.`);
+  }
+  if (latest) {
+    takeaways.push(`<b>${rawPolls.length} sondages</b> intégrés ; le plus récent : ${latest.pollster}${latest.sponsor ? ' / ' + latest.sponsor : ''}, ${fmtDateFr(latest.publishedDate)}.`);
+  }
+  takeaways.push(`La somme des blocs fait <b>${fmtPct1(sumProjections)} %</b>, pas 100 % : c'est voulu (indécis non suivis, hypothèses de candidatures différentes).`);
+  const takeawaysHtml = takeaways.map((t) => `
+          <li><span>${t}</span></li>`).join('');
+
+  // --- journal -------------------------------------------------------------
+  const journalHead = `<thead><tr><th>Date</th><th>Institut</th>${series.map((s) => `<th>${s.bloc.label}</th>`).join('')}</tr></thead>`;
+  const journalRow = (j) => {
+    const cells = series.map((s) => journalCell(j.perBloc[s.bloc.id])).join('');
     return `
       <tr class="log-row">
         <td>${fmtDateFr(j.publishedDate)}</td>
-        <td class="fig">${j.pollster}${j.sponsor ? ' — ' + j.sponsor : ''}${j.pollType === 'aggregate_reference' ? ' <span class="tag">agrégat, exclu du filtre</span>' : ''}</td>
+        <td class="fig"><a href="${j.sourceUrl}">${j.pollster}</a>${j.sponsor ? ' — ' + j.sponsor : ''}${j.pollType === 'aggregate_reference' ? ' <span class="tag">agrégat, exclu du filtre</span>' : ''}</td>
         ${cells}
       </tr>`;
-  }).join('');
+  };
+  const recent = journal.slice(0, JOURNAL_VISIBLE_ROWS);
+  const older = journal.slice(JOURNAL_VISIBLE_ROWS);
+  const olderHtml = older.length ? `
+      <details class="more">
+        <summary>Voir les ${older.length} sondages plus anciens</summary>
+        <div class="table-scroll"><table>${journalHead}<tbody>${older.map(journalRow).join('')}</tbody></table></div>
+      </details>` : '';
 
   const sourcesHtml = sourceUrls.map((s) => `<li><a href="${s.url}">${s.name}</a></li>`).join('\n');
+  const nSources = sourceUrls.length + 2;
+
+  const legendHtml = ranked.map((r) => `<span class="bloc-c" style="${styleOf(r.s.bloc)}"><i class="swatch"></i>${r.s.bloc.label} <b>${fmtPct1(r.mean)} %</b></span>`).join('');
 
   return `<!doctype html>
 <html lang="fr">
@@ -235,112 +341,165 @@ function renderPage({ asOf, series, journal, sourceUrls, minN, maxN }) {
 <style>${PAGE_CSS}</style>
 </head>
 <body>
-<div class="wrap">
+<div id="haut"></div>
+<header class="site-header">
+  <div class="bar">
+    <a class="brand" href="#haut"><span class="flag"><i></i><i></i></span>Présidentielle 2027</a>
+    <nav class="nav" aria-label="Sections">
+      <a class="active" href="#haut">Vue d'ensemble</a>
+      <a href="#synthese">Évolution</a>
+      <a href="#charts">Par bloc</a>
+      <a href="#journal">Sondages</a>
+      <a href="#lecture">Méthodologie</a>
+    </nav>
+    <div class="updated"><span class="dot"></span><span>Dernier sondage : ${latest ? fmtDateFr(latest.publishedDate) : '—'}<br>Page générée le ${fmtDateFr(asOf)}</span></div>
+  </div>
+</header>
 
-  <header class="top">
-    <div class="eyebrow">Suivi présidentielles — France · pipeline Postgres + Kalman</div>
-    <h1>Présidentielle 2027 — les sondages, lissés</h1>
-    <p class="subhead">Chaque courbe est calculée par un filtre de Kalman (modèle à marche aléatoire + lisseur RTS) appliqué aux sondages bruts stockés en base. Pas de moyenne à la main : les points sont les sondages, la courbe est le modèle, la bande est son incertitude.</p>
-    <div class="meta-row">
-      <span><b>Généré le :</b> ${fmtDateFr(asOf)}</span>
-      <span><b>1er tour :</b> avril 2027</span>
-      <span><b>Sondages bruts par bloc :</b> ${minN === maxN ? minN : `${minN} à ${maxN}`}</span>
-    </div>
-  </header>
+<main class="wrap">
 
-  <section id="contexte">
-    <div class="section-label">Contexte</div>
-    <h2>Ce qu'il faut savoir avant de lire les chiffres</h2>
-    <div class="card">
-      <p><b>Le Pen redevient éligible.</b> Condamnée en première instance en mars 2025 à une inéligibilité immédiate de 5 ans, Marine Le Pen a vu sa peine réduite en appel le 7 juillet 2026 à 45 mois d'inéligibilité dont 30 avec sursis — soit 15 mois fermes, rétroactifs à mars 2025 et donc déjà purgés. Elle est de nouveau éligible et a annoncé sa candidature le soir même. Un pourvoi en cassation reste juridiquement possible mais ne l'empêche pas de se présenter.</p>
-      <p><b>Conséquence sur le modèle :</b> le bloc RN regroupe les hypothèses "Le Pen" et "Bardella", jamais testées ensemble par un même institut. Le filtre les traite comme des observations bruitées du même bloc — c'est un choix de modélisation assumé (voir METHODOLOGY.md), pas une mesure directe d'un seul candidat.</p>
-      <p><b>Quasiment aucune candidature n'est officialisée.</b> Les sondages testent plusieurs configurations par vague ; le pipeline moyenne les hypothèses d'un même sondage pour un même bloc avant de les transmettre au filtre.</p>
-    </div>
-  </section>
+  <div class="hero">
+    <h1>Présidentielle 2027 : où en sont les intentions de vote ?</h1>
+    <p class="subhead">Moyenne lissée des sondages du 1er tour, bloc par bloc — calcul transparent et sourcé, avec sa marge d'incertitude.</p>
+  </div>
 
-  <section id="estimation">
-    <div class="section-label">Estimation du modèle</div>
-    <h2>Où en est chaque bloc, au ${fmtDateFr(asOf)}</h2>
-    <div class="section-note">Colonne "aujourd'hui" = projection du filtre à la date du jour (dernière estimation lissée + incertitude accumulée depuis le dernier sondage). Intervalle à ~95 %.</div>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Bloc</th>
-            <th class="num">1er sondage</th>
-            <th class="num">Aujourd'hui (modèle)</th>
-            <th class="num">Évolution</th>
-            <th class="num">N sondages</th>
-          </tr>
-        </thead>
-        <tbody>${estimateRows}</tbody>
-      </table>
-    </div>
-    <div class="sum-note">Somme des ${series.length} blocs aujourd'hui : <strong>${fmtPct1(sumProjections)} %</strong> — ce n'est pas 100 % et ce n'est pas une erreur de calcul, voir le point 5 de la lecture critique plus bas.</div>
-  </section>
+  <nav class="shortcuts" aria-label="Accès rapide">
+    <a class="shortcut" href="#estimation"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="12" width="4" height="9" rx="1"/><rect x="10" y="4" width="4" height="17" rx="1"/><rect x="17" y="8" width="4" height="13" rx="1"/></svg><div><b>Classement</b><span>Qui est où, aujourd'hui</span></div><span class="chev">›</span></a>
+    <a class="shortcut" href="#synthese"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/></svg><div><b>Évolution</b><span>Tendances depuis mai</span></div><span class="chev">›</span></a>
+    <a class="shortcut" href="#charts"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg><div><b>Par bloc</b><span>Sondages et incertitude</span></div><span class="chev">›</span></a>
+    <a class="shortcut" href="#journal"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm2 9v2h8v-2H8zm0 4v2h8v-2H8zm0-8v2h5V7H8z"/></svg><div><b>Sources</b><span>${rawPolls.length} sondages vérifiés</span></div><span class="chev">›</span></a>
+  </nav>
 
-  <section id="synthese">
-    <div class="section-label">Vue d'ensemble</div>
-    <h2>Tous les blocs, une seule courbe par bloc</h2>
-    <div class="section-note">Même modèle que ci-dessous (Kalman + lisseur RTS), mais sans les bandes d'incertitude ni les sondages bruts pour rester lisible à ${series.length} courbes superposées — juste la tendance de chaque bloc et sa position relative aux autres. Trait plein = estimation lissée. Pointillé = projection jusqu'à aujourd'hui, sans nouvelle mesure. Détail complet (bandes, points bruts, Q) dans les graphiques par bloc juste après.</div>
-    ${synthesisHtml}
-  </section>
+  <div class="grid-main">
+    <section class="panel" id="synthese">
+      <div class="panel-head"><h2>Évolution des intentions de vote</h2><span class="hint">moyenne lissée, 1er tour</span></div>
+      <div class="panel-body">
+        ${synthesisHtml}
+        <div class="legend only-mobile">
+          ${legendHtml}
+        </div>
+        <div class="legend">
+          <span><i class="line"></i>estimation lissée</span>
+          <span><i class="line dash"></i>projection jusqu'à aujourd'hui, sans nouveau sondage</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" id="estimation">
+      <div class="panel-head"><h2>Classement au ${fmtDateFr(asOf)}</h2></div>
+      <div class="panel-body">
+        <ol class="rank">${rankHtml}
+        </ol>
+        <p class="note">Barre = estimation du modèle. Crochet = intervalle à ~95 % : deux blocs dont les crochets se chevauchent ne sont pas départagés.</p>
+      </div>
+    </section>
+  </div>
+
+  <div class="grid-2">
+    <section class="panel">
+      <div class="panel-head"><h2>Détail des estimations</h2></div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Bloc</th>
+              <th class="num">Aujourd'hui</th>
+              <th class="num">30 jours</th>
+              <th class="num">1er sondage</th>
+              <th class="num">Depuis</th>
+              <th class="num">N</th>
+            </tr>
+          </thead>
+          <tbody>${estimateRows}</tbody>
+        </table>
+      </div>
+      <div class="panel-body" style="padding-top:0"><div class="sum-note">Variations en points. Somme des ${series.length} blocs aujourd'hui : <strong>${fmtPct1(sumProjections)} %</strong> — voir le point 5 de la méthodologie.</div></div>
+    </section>
+
+    <aside class="takeaways" id="retenir">
+      <h2><span class="i">i</span>À retenir</h2>
+      <ul>${takeawaysHtml}
+      </ul>
+      <a class="btn" href="#lecture">Méthode et limites →</a>
+    </aside>
+  </div>
 
   <section id="charts">
-    <div class="section-label">Séries lissées</div>
-    <h2>Filtre de Kalman + lisseur RTS, par bloc</h2>
-    <div class="section-note">Points = sondages bruts (le trait fin vertical est la fourchette d'hypothèses telle que rapportée par l'institut, pas une marge d'erreur). Ligne pleine + bande = estimation lissée. Segment pointillé = projection jusqu'à aujourd'hui, sans nouvelle mesure.</div>
-    <div class="charts-grid">
-      ${chartsHtml}
+    <div class="panel">
+      <div class="panel-head"><h2>Détail par bloc</h2><span class="hint">points = sondages · ligne = modèle · zone = incertitude</span></div>
+      <div class="panel-body">
+        <div class="charts-grid">
+          ${chartsHtml}
+        </div>
+        <p class="note">Le trait vertical sur un point est la fourchette d'hypothèses de l'institut (plusieurs candidats testés pour un même bloc), pas une marge d'erreur. Segment pointillé = projection jusqu'à aujourd'hui, sans nouvelle mesure.</p>
+      </div>
     </div>
   </section>
 
   <section id="journal">
-    <div class="section-label">Journal des sondages</div>
-    <h2>Ce qui est en base — sans la méthodo</h2>
-    <div class="section-note">Une ligne par sondage publié. Les lignes marquées "agrégat" sont des moyennes glissantes tierces, gardées pour recoupement mais exclues du filtre (voir METHODOLOGY.md).</div>
-    <div class="table-scroll">
-      <table>
-        <thead>
-          <tr><th>Date</th><th>Institut</th>${series.map((s) => `<th>${s.bloc.label}</th>`).join('')}</tr>
-        </thead>
-        <tbody>${journalRows}</tbody>
-      </table>
+    <div class="panel">
+      <div class="panel-head"><h2>Journal des sondages</h2><span class="hint">${journal.length} entrées · lien vers la source de chaque institut</span></div>
+      <div class="table-scroll">
+        <table>${journalHead}<tbody>${recent.map(journalRow).join('')}</tbody></table>
+      </div>${olderHtml}
     </div>
   </section>
 
   <section id="lecture">
-    <div class="section-label">Lecture critique</div>
-    <h2>Ce que ce modèle dit vraiment — et ses limites</h2>
-    <div class="read-list">
-      <div class="read-item"><div class="read-num">1</div>
-        <p><b>Le lissage n'est pas de la prévision.</b> Avec ${minN === maxN ? minN : `${minN} à ${maxN}`} sondages bruts par bloc sur trois mois, le filtre se comporte surtout comme une moyenne pondérée par la fiabilité de chaque sondage — utile pour ne pas sur-réagir à un point isolé, pas pour anticiper avril 2027.</p>
-      </div>
-      <div class="read-item"><div class="read-num">2</div>
-        <p><b>Le bruit de process (Q) n'est pas ajusté de façon fiable.</b> Avec moins de ${MIN_N_FOR_RELIABLE_FIT} sondages par bloc, l'estimation de Q par maximum de vraisemblance est instable : le pipeline retombe alors sur une valeur par défaut documentée (${DEFAULT_PROCESS_VARIANCE_PER_DAY} pts²/jour) plutôt que sur un chiffre ajusté aux données — regarde la note "Q=" sous chaque graphique.</p>
-      </div>
-      <div class="read-item"><div class="read-num">3</div>
-        <p><b>Les fourchettes RN et Centre reflètent des hypothèses de candidature, pas une marge d'erreur statistique.</b> Le modèle les convertit en variance additionnelle (loi uniforme sur la fourchette), mais ça reste une incertitude sur QUI sera candidat, pas sur combien il/elle ferait.</p>
-      </div>
-      <div class="read-item"><div class="read-num">4</div>
-        <p><b>La bande de projection grandit mécaniquement avec le temps.</b> Si aucun sondage n'est ajouté pendant plusieurs mois, l'intervalle "aujourd'hui" continuera de s'élargir — c'est le modèle qui dit honnêtement qu'il ne sait plus, pas un bug.</p>
-      </div>
-      <div class="read-item"><div class="read-num">5</div>
-        <p><b>La somme des ${series.length} blocs (${fmtPct1(sumProjections)} % actuellement) ne fait volontairement pas 100 %.</b> Chaque bloc est lissé par son propre filtre de Kalman, sans aucune contrainte qui forcerait le total à 100 % à un instant donné. Trois raisons structurelles à ça : les sondages ne testent pas tous les mêmes candidats, et un bloc dans un même sondage est déjà une moyenne de plusieurs hypothèses (pas un score unique) ; les blocs n'ont pas tous la même date de dernière mesure, donc "aujourd'hui" n'est pas comparé à la même base temporelle partout ; et aucune catégorie "indécis / sans opinion" n'est suivie ici, alors que les sondages à ce stade de la campagne en comptent typiquement 10 à 20 %. Renormaliser pour forcer un total à 100 % serait trompeur — ça ferait comme si ces ${series.length} blocs couvraient tout l'électorat, ce que rien ne démontre. Mieux vaut afficher le vrai total, même imparfait.</p>
+    <div class="panel">
+      <div class="panel-head"><h2>Méthodologie et limites</h2></div>
+      <div class="panel-body method-grid">
+        <div class="card">
+          <h3>Contexte</h3>
+          <p><b>Le Pen redevient éligible.</b> Condamnée en première instance en mars 2025 à une inéligibilité immédiate de 5 ans, Marine Le Pen a vu sa peine réduite en appel le 7 juillet 2026 à 45 mois d'inéligibilité dont 30 avec sursis — soit 15 mois fermes, rétroactifs à mars 2025 et donc déjà purgés. Elle est de nouveau éligible et a annoncé sa candidature le soir même. Un pourvoi en cassation reste juridiquement possible mais ne l'empêche pas de se présenter.</p>
+          <p><b>Conséquence sur le modèle :</b> le bloc RN regroupe les hypothèses « Le Pen » et « Bardella », jamais testées ensemble par un même institut. Le filtre les traite comme des observations bruitées du même bloc — choix de modélisation assumé, pas une mesure directe d'un seul candidat.</p>
+          <p><b>Quasiment aucune candidature n'est officialisée.</b> Les sondages testent plusieurs configurations par vague ; le pipeline moyenne les hypothèses d'un même sondage pour un même bloc avant de les transmettre au filtre.</p>
+          <p><b>Comment c'est calculé :</b> filtre de Kalman (marche aléatoire) + lisseur RTS appliqués aux sondages bruts stockés en base. Les points sont les sondages, la courbe est le modèle, la zone est son incertitude.</p>
+        </div>
+        <div>
+          <h3>Ce que ce modèle dit vraiment — et ses limites</h3>
+          <div class="read-list">
+            <div class="read-item"><div class="read-num">1</div>
+              <p><b>Le lissage n'est pas de la prévision.</b> Avec ${nRange} sondages bruts par bloc, le filtre se comporte surtout comme une moyenne pondérée par la fiabilité de chaque sondage — utile pour ne pas sur-réagir à un point isolé, pas pour anticiper avril 2027.</p>
+            </div>
+            <div class="read-item"><div class="read-num">2</div>
+              <p><b>Le bruit de process (Q) n'est pas toujours ajusté de façon fiable.</b> Avec moins de ${MIN_N_FOR_RELIABLE_FIT} sondages par bloc, l'estimation de Q par maximum de vraisemblance est instable : le pipeline retombe alors sur une valeur par défaut documentée (${DEFAULT_PROCESS_VARIANCE_PER_DAY} pts²/jour) — voir la note « Q = » sous chaque graphique.</p>
+            </div>
+            <div class="read-item"><div class="read-num">3</div>
+              <p><b>Les fourchettes RN et Centre reflètent des hypothèses de candidature, pas une marge d'erreur statistique.</b> Le modèle les convertit en variance additionnelle, mais ça reste une incertitude sur QUI sera candidat, pas sur combien il/elle ferait.</p>
+            </div>
+            <div class="read-item"><div class="read-num">4</div>
+              <p><b>La bande de projection grandit mécaniquement avec le temps.</b> Sans nouveau sondage, l'intervalle « aujourd'hui » s'élargit — c'est le modèle qui dit honnêtement qu'il ne sait plus, pas un bug.</p>
+            </div>
+            <div class="read-item"><div class="read-num">5</div>
+              <p><b>La somme des ${series.length} blocs (${fmtPct1(sumProjections)} % actuellement) ne fait volontairement pas 100 %.</b> Chaque bloc est lissé par son propre filtre, sans contrainte de total. Les sondages ne testent pas tous les mêmes candidats, les blocs n'ont pas la même date de dernière mesure, et aucune catégorie « indécis » n'est suivie (typiquement 10 à 20 % à ce stade). Renormaliser à 100 % ferait croire que ces ${series.length} blocs couvrent tout l'électorat.</p>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
   <footer>
-    <p>Champ : intentions de vote au 1er tour, France métropolitaine. Pipeline reproductible : schéma et données dans <code>db/</code>, calcul dans <code>lib/kalman.mjs</code> et <code>lib/variance.mjs</code>, généré par <code>npm run generate</code>. Méthodologie complète : voir METHODOLOGY.md dans le dépôt.</p>
-    <ul class="sources">
-      ${sourcesHtml}
-      <li><a href="https://www.euronews.com/my-europe/2026/07/07/french-court-upholds-le-pens-fraud-conviction-threatening-2027-presidential-bid">Euronews — verdict en appel de Marine Le Pen, 7 juillet 2026</a></li>
-      <li><a href="https://fr.wikipedia.org/wiki/%C3%89lection_pr%C3%A9sidentielle_fran%C3%A7aise_de_2027">Wikipédia — Élection présidentielle française de 2027 (paysage des candidatures)</a></li>
-    </ul>
+    <p><b>Champ :</b> intentions de vote au 1er tour, France métropolitaine. Pipeline reproductible : données dans <code>db/</code>, calcul dans <code>lib/kalman.mjs</code> et <code>lib/variance.mjs</code>, méthodologie complète dans METHODOLOGY.md.</p>
+    <details>
+      <summary>Toutes les sources (${nSources})</summary>
+      <ul class="sources">
+        ${sourcesHtml}
+        <li><a href="https://www.euronews.com/my-europe/2026/07/07/french-court-upholds-le-pens-fraud-conviction-threatening-2027-presidential-bid">Euronews — verdict en appel de Marine Le Pen, 7 juillet 2026</a></li>
+        <li><a href="https://fr.wikipedia.org/wiki/%C3%89lection_pr%C3%A9sidentielle_fran%C3%A7aise_de_2027">Wikipédia — Élection présidentielle française de 2027</a></li>
+      </ul>
+    </details>
   </footer>
 
-</div>
+</main>
+
+<nav class="bottom-nav" aria-label="Navigation">
+  <a href="#haut"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z"/></svg>Accueil</a>
+  <a href="#synthese"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/></svg>Évolution</a>
+  <a href="#charts"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>Par bloc</a>
+  <a href="#journal"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 2h9l5 5v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zm2 9v2h8v-2H8zm0 4v2h8v-2H8zm0-8v2h5V7H8z"/></svg>Sources</a>
+</nav>
 </body>
 </html>`;
 }
