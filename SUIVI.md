@@ -90,9 +90,10 @@ de l'été modifie l'historique plus que le point actuel. LFI et Lisnard restent
    les URL `http://…/notices/files/notices/…` bouclent.
 2. **Hypothèses non saisies** des Ifop de mai (H4-H11) et juin (H5-H8) : vues seulement via un résumé
    automatique ; à saisir si le PDF est relu en texte intégral.
-3. **Antérieurs au début de la base (26 mai)** : 10166A (OpinionWay / L'Opinion, 30 mars) et 10168
-   (Ipsos-BVA Enquête électorale / Le Monde, 13 avril) — non saisis (la base commence fin mai) ; à
-   décider par l'utilisateur.
+3. **Règle décidée par l'utilisateur le 13 déc. 2026 : ne pas ajouter de sondages antérieurs au début
+   de la base (terrain avant le 20 mai 2026)**, trop éloignés de l'échéance. 10166A (OpinionWay /
+   L'Opinion, 30 mars) et 10168 (Ipsos-BVA / Le Monde, 13 avril) restent donc hors base — ne pas les
+   retenter.
 4. **Enquête électorale Ipsos** : seules les vagues de sept. (id 8) et de déc. (id 37, « V4 ») sont en
    base ; vérifier s'il existe des vagues 2-3 publiées sous un autre intitulé.
 5. Notices commission vues jusqu'au n° 10430 (12 déc.). Sans intentions de 1er tour : 10401-10403,
