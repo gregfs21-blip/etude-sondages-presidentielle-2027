@@ -1,5 +1,7 @@
 # Présidentielle 2027 — Suivi (Postgres + filtre de Kalman)
 
+> **Suivi et règles de mise à jour : voir [`docs/A-LIRE-EN-PREMIER.md`](docs/A-LIRE-EN-PREMIER.md)** (prime sur ce README) et [`docs/suivi-sondages-2027.md`](docs/suivi-sondages-2027.md).
+
 Pipeline complet : Postgres stocke les sondages bruts, un filtre de Kalman
 (+ lisseur RTS) les lisse par bloc politique, et un script Node génère un
 site statique autonome (`dist/index.html`) déployable tel quel sur Vercel.

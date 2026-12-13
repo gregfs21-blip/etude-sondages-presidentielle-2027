@@ -1,14 +1,9 @@
 # État du suivi — mis à jour le 13 décembre 2026 (session automatique)
 
-> **Pourquoi ce fichier existe.** Les sessions automatiques sont censées tenir à jour les docs du
-> projet Claude « Suivi Presidentielles » (`claude/suivi-sondages-2027.md` et
-> `claude/A-LIRE-EN-PREMIER-deploiement-vercel.md`, + le bundle `claude/presidentielle-2027-app-source.md`).
-> Les sessions automatiques du 6 et du 13 décembre 2026 **n'avaient aucun outil d'accès à ces fichiers
-> projet** (ni lecture ni écriture) : elles n'ont pu ni les lire ni les mettre à jour, ni réécrire le
-> bundle. Ce fichier, versionné dans le dépôt, sert de relais : **il est plus récent que les docs projet
-> tant que ceux-ci n'ont pas été recopiés à partir de lui** (y compris la section « état » du doc
-> A-LIRE-EN-PREMIER : voir « Dernière vérification » ci-dessous). Le site déployé ne l'utilise pas.
-> Le bundle projet (15 nov.) est très en retard : la source de vérité est ce dépôt.
+> **Doc de suivi de référence** (remplace depuis le 13 déc. 2026 le doc projet Claude
+> `claude/suivi-sondages-2027.md`, inaccessible aux sessions automatiques et désormais non maintenu).
+> Méthode et règles : [`A-LIRE-EN-PREMIER.md`](A-LIRE-EN-PREMIER.md). À mettre à jour à chaque session,
+> même en cas d'échec. Le site déployé n'utilise pas ce fichier.
 
 ## Dernière vérification
 
