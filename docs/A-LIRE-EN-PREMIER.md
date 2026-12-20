@@ -81,12 +81,18 @@ puis vérifier le HTML comme à l'étape 7. Le dépôt n'est alors plus à jour 
   `https://…/notices/medias/fichiers/add/NNNN` ou `https://…/files/notices/AAAA/mois/…` ; les URL
   `http://…/notices/files/notices/…` bouclent en redirection. L'outil de lecture refuse une URL qui
   n'est pas d'abord apparue dans un résultat de recherche web.
+- Méthode qui marche (20 déc. 2026) pour la liste des notices : une recherche web
+  « commission-des-sondages.fr medias fichiers bytag 14 2027-Presidentielle » fait apparaître l'URL de
+  la page liste, qui devient alors lisible ; elle donne pour chaque notice un lien
+  `https://www.commission-des-sondages.fr/notices/add/NNNN`, lisible directement (PDF).
+- Notices OpinionWay : le tableau « Publié » a 9 valeurs par ligne ; la 1re (publiée) est identique à la
+  dernière (colonne de référence socio-démo + présid. 2022 + légis. 2024) : saisir celle-là.
 
 ## État
 
-- **Dernière mise à jour : 13 décembre 2026.**
-- Dernier commit de données : `777780dc30dae888a42189b1b0c885ee6b2ce52d` (« Sondages au 13/12/2026
-  (+5 nouveaux, +9 en rattrapage) ») ; déploiement `dpl_ABb3KzMaWcfKDor9SreSPoNZkhS4`, READY, HTML
-  vérifié identique à `dist/index.html`. Les commits suivants ne touchent que la documentation.
-- Base : 50 sondages / 1 943 lignes `poll_results`.
-- Artifact : version 22.
+- **Dernière mise à jour : 20 décembre 2026.**
+- Dernier commit de données : `aba90ffcd0f2b20579c7c41c8cdf56e721d22a21` (« Sondages au 20/12/2026
+  (+3, +1 hypothèse RCF-La Vie sur id 32) ») ; déploiement `dpl_6vbbrV8Kyhs3fUPnB2JNU7PqmRtm`, READY,
+  HTML vérifié identique à `dist/index.html`. Les commits suivants ne touchent que la documentation.
+- Base : 53 sondages / 2 071 lignes `poll_results`.
+- Artifact : version 23.

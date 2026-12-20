@@ -1,4 +1,4 @@
-# État du suivi — mis à jour le 13 décembre 2026 (session automatique)
+# État du suivi — mis à jour le 20 décembre 2026 (session automatique)
 
 > **Doc de suivi de référence** (remplace depuis le 13 déc. 2026 le doc projet Claude
 > `claude/suivi-sondages-2027.md`, inaccessible aux sessions automatiques et désormais non maintenu).
@@ -7,17 +7,36 @@
 
 ## Dernière vérification
 
-- **Date de dernière vérification des sondages : 13 décembre 2026** — liste COMPLÈTE des notices
-  « 2027-Presidentielle » de la commission des sondages relue (page bytag/14, 293 notices, la plus
-  récente = 10430 du 12 déc.) et recoupée avec la base ; recherches web jusqu'au 13 déc.
-- Commit des sondages : `777780dc30dae888a42189b1b0c885ee6b2ce52d` (« Sondages au 13/12/2026 (+5 nouveaux, +9 en rattrapage) »).
-- Déploiement de production correspondant : `dpl_ABb3KzMaWcfKDor9SreSPoNZkhS4` — READY (déclenché par
+- **Date de dernière vérification des sondages : 20 décembre 2026** — liste COMPLÈTE des notices
+  « 2027-Presidentielle » de la commission des sondages relue (page bytag/14, **303 notices**, la plus
+  récente = **10439** du 17 déc. ; la 10437 n'apparaît pas sur la page) et recoupée avec la base ;
+  recherches web jusqu'au 20 déc.
+- Commit des sondages : `aba90ffcd0f2b20579c7c41c8cdf56e721d22a21` (« Sondages au 20/12/2026 (+3, +1 hypothèse RCF-La Vie sur id 32) »).
+- Déploiement de production correspondant : `dpl_6vbbrV8Kyhs3fUPnB2JNU7PqmRtm` — READY (déclenché par
   le push) ; HTML servi par https://presidentielle-2027-brown.vercel.app/ vérifié **identique octet pour
-  octet** à `dist/index.html` (168 882 caractères). Le commit qui suit (ce fichier seul) redéploie le
-  même `dist/`.
-- Artifact Claude republié (version 22) avec le fragment extrait par script de `dist/index.html`.
-- Base : **50 sondages / 1 943 lignes `poll_results`** (36 / 1 314 avant cette session).
+  octet** à `dist/index.html` (175 994 caractères). Le commit qui suit (docs seuls) redéploie le même `dist/`.
+- Artifact Claude mis à jour (**version 23**) avec le fragment extrait par script de `dist/index.html`.
+- Base : **53 sondages / 2 071 lignes `poll_results`** (50 / 1 943 avant cette session).
 - `npm test` : 13/13 ; `scripts/check-dist.mjs` : OK ; `scripts/db.mjs` restauré (version pg), non commité.
+
+## Ajouts du 20 décembre 2026 (`db/insert_20261220_ifop_opinionway_yougov_rcf.sql`)
+
+| id | Sondage | Terrain | Publication | Source lue | Hyp. |
+|---|---|---|---|---|---|
+| 51 | Ifop-Fiducial (LCI, Le Figaro, Sud Radio), baromètre vague 9, étude 123025, notice 10434 | 14-16 déc. | 16 déc. | PDF Ifop (Sud Radio) + notice `notices/add/2467` | 4 |
+| 52 | OpinionWay (CNews), notice 10433 | 14-15 déc. | 15 déc. | notice PDF commission | 1 |
+| 53 | YouGov (Le HuffPost), notice 10436 | 9-15 déc. | 17 déc. (titre de la notice ; non imprimée) | notice `notices/add/2464` | 6 |
+| 32 (complété) | OpinionWay pour RCF-La Vie, « Baromètre élection présidentielle 2027 » vague 1, notice 10406 — même terrain (25-26 nov.) et même échantillon (912 inscrits / 1 020) que l'OpinionWay CNews id 32 | 25-26 nov. | 2 déc. | notice `notices/add/2432` | +1 (libellé RCF-H) |
+
+Remarques de saisie :
+- Ifop 123025 : H1 offre élargie et H2 Philippe + Lisnard lues en clair ; H3 (Philippe candidat unique)
+  et H4 (Lisnard candidat unique) lues dans le récapitulatif p. 6 et dans la notice, avec la même
+  attribution par l'ensemble des candidats testés (sans Lisnard = H3, sans Philippe = H4) ; sommes = 100.
+  Les tableaux détaillés p. 21 et 24 n'ont pas été lus en texte intégral.
+- OpinionWay (10433 et 10406) : le tableau « Publié » des notices a 9 valeurs par ligne ; la 1re
+  (publiée) est **identique à la dernière** (colonne de référence) sur toutes les lignes, somme 100 :
+  c'est elle qui est saisie (même convention que pour id 32 et id 40).
+- YouGov : scores pondérés (base votants décidés) ; sommes 99-101 (arrondis).
 
 ## Ajouts du 13 décembre 2026
 
@@ -57,49 +76,57 @@ regardaient que les notices récentes) :
   terrain et le même échantillon → ajouté comme hypothèses supplémentaires PT-H1 à PT-H3 (pas de nouveau
   sondage), selon la règle déjà appliquée pour l'OpinionWay RCF/La Vie.
 
-## Dernières estimations du modèle (au 13 décembre 2026)
+## Dernières estimations du modèle (au 20 décembre 2026)
 
-| Bloc | Estimation | ± (≈95 %, bande affichée) | N sondages | (6 déc.) |
+Projection au jour de génération (dernier sondage : 17 déc., milieu de terrain YouGov le 12 déc.,
+Ifop le 15 déc.).
+
+| Bloc | Estimation | ± (≈95 %, bande affichée) | N sondages | (13 déc.) |
 |---|---|---|---|---|
-| RN | 32,9 % | 2,6 | 49 | 32,6 |
-| LFI | 18,3 % | 1,3 | 48 | 18,1 |
-| Lisnard | 17,7 % | 3,9 | 32 | 15,8 |
-| Gauche mod. / écolo (Glucksmann) | 12,2 % | 1,9 | 48 | 10,4 |
-| Centre (Philippe, sinon Attal) | 8,4 % | 2,1 | 48 | 7,5 |
-| LR (Retailleau) | 2,5 % | 2,2 | 46 | 4,4 |
-| Autres | 2,0 % | 0,8 | 45 | 2,0 |
+| RN | 32,8 % | 2,8 | 52 | 32,9 |
+| LFI | 18,4 % | 1,4 | 51 | 18,3 |
+| Lisnard | 18,3 % | 4,4 | 35 | 17,7 |
+| Gauche mod. / écolo (Glucksmann) | 12,5 % | 2,0 | 51 | 12,2 |
+| Centre (Philippe, sinon Attal) | 7,7 % | 2,2 | 51 | 8,4 |
+| LR (Retailleau) | 2,7 % | 2,5 | 49 | 2,5 |
+| Autres | 1,8 % | 0,9 | 48 | 2,0 |
 
-Somme des 7 blocs : 94,0 %. Lecture critique : la hausse de Glucksmann (+1,8) et la baisse de
-Retailleau (−1,9) viennent surtout des sondages de décembre où Retailleau est à 2-3 % et des
-hypothèses « candidat unique de la droite et du centre » où Glucksmann monte à 15-17 % ; le rattrapage
-de l'été modifie l'historique plus que le point actuel. LFI et Lisnard restent non départagés.
+Somme des 7 blocs : 94,2 %. Lecture critique : rien ne bouge de façon significative en une semaine
+(tous les écarts sont très inférieurs aux bandes). LFI et Lisnard restent **non départagés** (18,4 contre
+18,3, la bande de Lisnard fait ±4,4) : la « 2e place » n'est pas mesurable à ce stade. La baisse du
+Centre (−0,7) se poursuit, portée par les hypothèses où Philippe coexiste avec Lisnard (6-8 %). Les
+bandes s'élargissent légèrement par rapport au 13 déc. parce que la projection court sur 3 à 8 jours
+sans nouveau sondage.
 
 ## Pistes à retenter à la prochaine session
 
-1. **Notices illisibles cette fois (redirection https→http en boucle ou accès refusé)** : 10222 (Ifop /
-   Le Figaro, 8 juil., après la déclaration de candidature de Le Pen), 10259 (PrésiTrack v2, 10 sept.),
-   10270 (YouGov / HuffPost, 23 sept.), et toujours 10406 (OpinionWay RCF-La Vie, à ajouter comme
-   hypothèse du sondage id 32 si lu). Méthode qui marche : les liens `notices/add/NNNN` ou
-   `notices/medias/fichiers/add/NNNN` et `files/notices/AAAA/mois/...` en **https** — mais seulement si
-   l'URL est d'abord apparue dans un résultat de recherche web (sinon refus « PROVENANCE_REQUIRED ») ;
-   les URL `http://…/notices/files/notices/…` bouclent.
+1. **Notices encore jamais lues** (redirection https→http en boucle ou refus d'accès lors des sessions
+   précédentes ; non retentées le 20 déc.) : 10222 (Ifop / Le Figaro, 8 juil.), 10259 (PrésiTrack v2,
+   10 sept.), 10270 (YouGov / HuffPost, 23 sept.). Méthode qui a marché le 20 déc. : faire d'abord
+   apparaître l'URL dans une recherche web (ex. requête « commission-des-sondages.fr medias fichiers
+   bytag 14 2027-Presidentielle » pour la page liste), puis lire la page liste : elle donne pour chaque
+   notice un lien `https://www.commission-des-sondages.fr/notices/add/NNNN`, lisible directement.
+   **10406 (OpinionWay RCF-La Vie) : traitée le 20 déc.** (hypothèse RCF-H de id 32).
 2. **Hypothèses non saisies** des Ifop de mai (H4-H11) et juin (H5-H8) : vues seulement via un résumé
    automatique ; à saisir si le PDF est relu en texte intégral.
-3. **Règle décidée par l'utilisateur le 13 déc. 2026 : ne pas ajouter de sondages antérieurs au début
-   de la base (terrain avant le 20 mai 2026)**, trop éloignés de l'échéance. 10166A (OpinionWay /
-   L'Opinion, 30 mars) et 10168 (Ipsos-BVA / Le Monde, 13 avril) restent donc hors base — ne pas les
-   retenter.
+3. **Règle de l'utilisateur (13 déc. 2026) : pas de sondages au terrain antérieur au 20 mai 2026.**
+   10166A (OpinionWay / L'Opinion, 30 mars) et 10168 (Ipsos-BVA / Le Monde, 13 avril) restent hors base —
+   ne pas les retenter.
 4. **Enquête électorale Ipsos** : seules les vagues de sept. (id 8) et de déc. (id 37, « V4 ») sont en
    base ; vérifier s'il existe des vagues 2-3 publiées sous un autre intitulé.
-5. Notices commission vues jusqu'au n° 10430 (12 déc.). Sans intentions de 1er tour : 10401-10403,
-   10407-10413, 10416-10418, 10420-10422 (Odoxa 2nd tour uniquement), 10425-10428.
-6. Nouvelle règle de saisie appliquée : Bruno Le Maire (« bloc central », Ifop août H7) rangé dans
-   Autres, faute de règle pour lui dans le bloc Centre.
+5. Notices commission vues jusqu'au n° **10439** (17 déc.). Sans intentions de 1er tour (d'après leur
+   titre) : 10401-10403, 10407-10413, 10416-10418, 10420-10422, 10425-10429, 10431, 10432 (Ifop, « le
+   regard des Français sur David Lisnard »), 10435 (CSA / CNews, déchéance de nationalité), 10438,
+   10439. **10437 absente de la page tag** : vérifier au prochain passage si c'est une notice
+   d'intentions de vote ajoutée plus tard.
+6. Ifop 123025 (id 51) : si possible, confirmer H3/H4 sur les tableaux détaillés p. 21 et 24 du PDF.
+7. Rappel de saisie : Bruno Le Maire (Ifop août H7) rangé dans Autres, faute de règle pour lui dans le
+   bloc Centre.
 
-## Liste complète des sondages en base (au 13 décembre 2026)
+## Liste complète des sondages en base (au 20 décembre 2026)
 
 Colonne « hyp. » = nombre de lignes RN/LFI du sondage (≈ nombre d'hypothèses ; 1 pour les anciennes
-saisies en fourchettes).
+saisies en fourchettes). Généré par script depuis la base locale.
 
 | id | publication | institut | commanditaire | terrain | n | type | hyp. |
 |---|---|---|---|---|---|---|---|
@@ -144,7 +171,7 @@ saisies en fourchettes).
 | 30 | 2026-11-19 | YouGov | Le HuffPost | 2026-11-12 → 2026-11-17 | 952 | raw | 5 |
 | 50 | 2026-11-20 | IFOP | Sud Radio (Ifop-Fiducial) | 2026-11-02 → 2026-11-04 | 1834 | raw | 4 |
 | 31 | 2026-11-23 | Toluna | M6 / RTL / L'Express | 2026-11-18 → 2026-11-19 | 2088 | raw | 3 |
-| 32 | 2026-11-26 | OpinionWay | CNews | 2026-11-25 → 2026-11-26 | 912 | raw | 1 |
+| 32 | 2026-11-26 | OpinionWay | CNews | 2026-11-25 → 2026-11-26 | 912 | raw | 2 |
 | 34 | 2026-11-30 | Cluster17 | Politico | 2026-11-24 → 2026-11-26 | 1534 | raw | 5 |
 | 35 | 2026-12-01 | IFOP | LCI / Le Figaro / Sud Radio (Ifop-Fiducial) | 2026-11-27 → 2026-11-30 | 1694 | raw | 7 |
 | 36 | 2026-12-06 | Toluna | M6 / RTL / L'Express | 2026-12-02 → 2026-12-03 | 2103 | raw | 6 |
@@ -153,3 +180,6 @@ saisies en fourchettes).
 | 39 | 2026-12-10 | IFOP | LCI / Sud Radio (Ifop-Fiducial) | 2026-12-07 → 2026-12-09 | 1884 | raw | 5 |
 | 40 | 2026-12-10 | OpinionWay | Les Echos / Radio Classique | 2026-12-08 → 2026-12-09 | 944 | raw | 3 |
 | 41 | 2026-12-12 | Elabe | BFMTV / La Tribune Dimanche | 2026-12-10 → 2026-12-11 | 1420 | raw | 5 |
+| 52 | 2026-12-15 | OpinionWay | CNews | 2026-12-14 → 2026-12-15 | 1001 | raw | 1 |
+| 51 | 2026-12-16 | IFOP | LCI / Le Figaro / Sud Radio (Ifop-Fiducial) | 2026-12-14 → 2026-12-16 | 1605 | raw | 4 |
+| 53 | 2026-12-17 | YouGov | Le HuffPost | 2026-12-09 → 2026-12-15 | 1045 | raw | 6 |
